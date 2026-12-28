@@ -84,28 +84,40 @@ def save_state(state):
         json.dump({"delivered": sorted(state)}, f, ensure_ascii=False, indent=1)
 
 
-def list_processing_orders():
-    """Заказы в статусе PROCESSING. Основной метод: GET v2/campaigns/{campaignId}/orders."""
-    url = f"{API_BASE}/v2/campaigns/{CAMPAIGN_ID}/orders"
-    resp = requests.get(
-        url,
-        headers=HEADERS,
-        params={"status": "PROCESSING", "pageSize": 100},
-        timeout=60,
+def ensure_business_id():
+    """Business ID берём из переменной окружения или определяем сами через GET v2/campaigns."""
+    global BUSINESS_ID
+    if BUSINESS_ID:
+        return int(BUSINESS_ID)
+    resp = requests.get(f"{API_BASE}/v2/campaigns", headers=HEADERS, timeout=60)
+    resp.raise_for_status()
+    for c in resp.json().get("campaigns", []):
+        if str(c.get("id")) == str(CAMPAIGN_ID) and c.get("businessId"):
+            BUSINESS_ID = str(c.get("businessId"))
+            log.info("Определил BUSINESS_ID автоматически: %s", BUSINESS_ID)
+            return int(BUSINESS_ID)
+    raise RuntimeError(
+        "Не смог определить BUSINESS_ID автоматически."
+        " Задай секрет YM_BUSINESS_ID (идентификатор бизнеса из кабинета Маркета)."
     )
-    if resp.status_code == 200:
-        return resp.json().get("orders", [])
 
-    # Резервный метод (новый формат): POST v1/businesses/{businessId}/orders
-    log.warning("GET v2/campaigns ответил %s, пробую резервный метод POST v1/businesses", resp.status_code)
-    if not BUSINESS_ID:
-        raise RuntimeError("Задай переменную YM_BUSINESS_ID для резервного метода")
+
+def list_processing_orders():
+    """Заказы в статусе PROCESSING.
+
+    Основной метод: POST v1/businesses/{businessId}/orders — рекомендован Яндексом,
+    GET v2/campaigns/{campaignId}/orders устарел (отключается 12.04.2027).
+    """
+    bid = ensure_business_id()
     resp = requests.post(
-        f"{API_BASE}/v1/businesses/{BUSINESS_ID}/orders",
+        f"{API_BASE}/v1/businesses/{bid}/orders",
         headers=HEADERS,
         json={"statuses": ["PROCESSING"]},
         timeout=60,
     )
+    if resp.status_code == 200:
+        return resp.json().get("orders", [])
+    log.error("POST v1/businesses/%s/orders: %s: %s", bid, resp.status_code, resp.text[:300])
     resp.raise_for_status()
     return resp.json().get("orders", [])
 
