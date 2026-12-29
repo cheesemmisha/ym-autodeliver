@@ -1,15 +1,16 @@
 name: Выдача цифровых товаров Яндекс Маркет
 
-# Бесплатный «сверчок»: GitHub запускает скрипт каждые 15 минут, 24/7.
-# Секреты хранятся зашифрованно и не видны никому в логах.
+# Бесплатный «сервер»: GitHub запускает скрипт каждые 10 минут, 24/7.
+# В публичном репозитории расписание работает надёжно, а минуты Actions не тратятся.
+# Ссылки на файлы лежат в секрете PRODUCTS_LINKS и в публичном коде не видны.
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # каждые 15 минут
+    - cron: "*/10 * * * *"   # каждые 10 минут
   workflow_dispatch: {}      # кнопка «Run workflow» для ручного запуска
 
 permissions:
-  contents: write            # чтобы бот мог сохранять список выданных заказов
+  contents: write            # чтобы бот мог сохранить список выданных заказов
 
 jobs:
   deliver:
@@ -31,6 +32,7 @@ jobs:
           YM_API_KEY: ${{ secrets.YM_API_KEY }}
           YM_CAMPAIGN_ID: ${{ secrets.YM_CAMPAIGN_ID }}
           YM_BUSINESS_ID: ${{ secrets.YM_BUSINESS_ID }}
+          PRODUCTS_LINKS: ${{ secrets.PRODUCTS_LINKS }}
         run: python ym_autodeliver.py
 
       - name: Сохранить список выданных заказов
