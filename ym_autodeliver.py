@@ -5,9 +5,13 @@
 
 Как работает:
   1. Скрипт спрашивает у Маркета заказы в статусе PROCESSING.
-  2. Для каждого цифрового заказа находит товар в products.json по артикулу (offerId).
+  2. Для каждого цифрового заказа находит товар по артикулу (offerId):
+     ссылки берутся из секрета PRODUCTS_LINKS, тексты инструкций — из products.json.
   3. Отправляет покупателю ссылку на файл + инструкцию методом deliverDigitalGoods.
   4. Маркет сам отправляет покупателю письмо/код и переводит заказ в DELIVERED.
+
+Важно: ссылки на файлы хранятся ТОЛЬКО в секрете GitHub, а не в products.json —
+чтобы репозиторий можно было сделать публичным без утечки ссылок.
 
 Документация:
   - Список заказов:        https://yandex.ru/dev/market/partner-api/doc/ru/reference/orders/getOrders
@@ -34,6 +38,7 @@ API_BASE = "https://api.partner.market.yandex.ru"
 API_KEY = os.environ.get("YM_API_KEY")
 CAMPAIGN_ID = os.environ.get("YM_CAMPAIGN_ID")
 BUSINESS_ID = os.environ.get("YM_BUSINESS_ID")  # нужен только для резервного метода
+PRODUCTS_LINKS = os.environ.get("PRODUCTS_LINKS")  # секрет со ссылками на файлы
 
 # Дата «бессрочного» ключа — далёкое будущее, как требует документация
 ACTIVATE_TILL = (date.today() + timedelta(days=3650)).isoformat()
@@ -55,17 +60,34 @@ log = logging.getLogger("autodeliver")
 
 
 def load_products():
-    """products.json -> {артикул (нижний регистр): {"codes": [...], "slip": "..."}}"""
+    """products.json + секрет PRODUCTS_LINKS -> {артикул: {"codes": [...], "slip": "..."}}"""
     with open(PRODUCTS_FILE, encoding="utf-8") as f:
         data = json.load(f)
+
+    env_links = {}
+    if PRODUCTS_LINKS and PRODUCTS_LINKS.strip():
+        try:
+            env_links = json.loads(PRODUCTS_LINKS)
+        except json.JSONDecodeError:
+            log.error(
+                "Секрет PRODUCTS_LINKS не читается как JSON — проверь формат:"
+                ' {"артикул": "ссылка", ...}'
+            )
+
     catalog = {}
     for offer_id, item in data.get("products", {}).items():
-        if not item.get("link"):
-            log.warning("В products.json у товара %s нет ссылки — пропускаю", offer_id)
+        entry = dict(item)
+        if offer_id in env_links:
+            entry["link"] = env_links[offer_id]
+        if not entry.get("link"):
+            log.warning(
+                "У товара %s нет ссылки (ни в products.json, ни в секрете PRODUCTS_LINKS) — пропускаю",
+                offer_id,
+            )
             continue
         catalog[offer_id.strip().lower()] = {
-            "codes": [item["link"]],
-            "slip": item.get("instruction", "Ссылка на файл товара."),
+            "codes": [entry["link"]],
+            "slip": entry.get("instruction", "Ссылка на файл товара."),
         }
     log.info("В каталоге %d товаров с готовыми ссылками", len(catalog))
     return catalog
@@ -167,7 +189,7 @@ def process_order(order, catalog, state) -> bool:
         sku = str(item.get("sku") or "")
         product = catalog.get(offer_id) or catalog.get(sku.lower())
         if not product:
-            log.error("Заказ %s: нет ссылки для артикула %s (sku %s) — добавь в products.json!", order_id, offer_id, sku)
+            log.error("Заказ %s: нет ссылки для артикула %s (sku %s) — добавь в секрет PRODUCTS_LINKS!", order_id, offer_id, sku)
             ok = False
             continue
         if deliver_item(order_id, item, product):
